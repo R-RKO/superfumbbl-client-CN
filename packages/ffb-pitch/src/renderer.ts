@@ -752,6 +752,9 @@ export const AD_FOLLOW_TAU_MS = 180; // exp time-constant
 export const KICK_FOLLOW_TAU_MS = 650;
 /** Owner 09-14: turn modes where a coordinate change is a PLACEMENT (drag/preset/formation), never a walk — the
  *  token teleports to its square. kickoffReturn / passBlock stay real moves. */
+/** Owner 11-27 (breakmonker g1968235, "couldnt see the location of the ball where it was going to land during the
+ *  blitz"): the turn modes of a kick-off mini-turn a coach plays BEFORE the ball comes down (Charge is FFB `blitz`). */
+export const KICKOFF_PRE_FLIGHT_TURN_MODES: ReadonlySet<string> = new Set(['blitz', 'quickSnap', 'highKick', 'solidDefence', 'perfectDefence', 'swarming', 'kickoffReturn']);
 export const PLACEMENT_TURN_MODES: ReadonlySet<string> = new Set(['setup', 'perfectDefence', 'solidDefence', 'quickSnap', 'swarming', 'highKick']);
 export const KICK_FOLLOW_RETURN_MS = 900;
 /** Extra dwell on the landing square before the return starts. */
@@ -2149,6 +2152,16 @@ export interface RetentionCounters {
  *  glide was re-based from and the (linear) time fraction it happened at. */
 type CameraTweenLegal = { legalKey?: string; legalDest?: CameraView; legalRebase?: { from: CameraView; t0: number } };
 
+/** Owner 11-28 (g1968308): with a route plotted, the mover's own square (where the walk starts, and the model's square
+ *  for him) is a blocker for the rest of the route: the planner never plots back over the token's own square. */
+function blockMoverOwnSquare(occupied: Set<string>, from: Square, modelCoordinate: unknown): void {
+  occupied.add(squareKey(from[0], from[1]));
+  if (isOnPitch((modelCoordinate ?? null) as Square | null)) {
+    const c = modelCoordinate as Square;
+    occupied.add(squareKey(c[0], c[1]));
+  }
+}
+
 export class PitchRenderer {
   /** ms per block-die face — UI-7 study Option A (700ms, recommended);
    *  Option B = 1000ms. See docs/dice-timing-study.md. */
@@ -2494,6 +2507,11 @@ export class PitchRenderer {
    * canvas's CSS rect so the caller can place it. Null when no application is mounted or the extract fails.
    * Read-only: no state, ticker or camera change.
    */
+  /** The pitch's own canvas (null before mount). The host holds other canvases too (the 3D block dice row sits earlier
+   *  in the document), so "the first canvas in the host" is not the pitch. */
+  pitchCanvas(): HTMLCanvasElement | null {
+    return (this.app?.canvas as HTMLCanvasElement | undefined) ?? null;
+  }
   captureFrame(): { canvas: HTMLCanvasElement; rect: { left: number; top: number; width: number; height: number } } | null {
     const app = this.app;
     if (!app) return null;
@@ -4475,6 +4493,11 @@ export class PitchRenderer {
     this.o66PathIsHover = squares.length > 1;
     this.redrawOverlays();
   }
+  /** Owner 11-28 (g1968308; Sol r5): true when the armed Pass / Hand-off card was armed on the plotted route (it acts from
+   *  the route's destination: plannedOrigin set), false for a card armed from the player's current square or none. */
+  armedActionOnPlannedRoute(): boolean {
+    return !!this.armedAction?.plannedOrigin;
+  }
   plannedPassOrigin(): Square | null {
     if (!this.order66 || this.o66PathSquares.length < 2 || !this.selectedPlayerId || this.o66PathIsHover) return null;
     if (this.o66PathMover !== this.selectedPlayerId) return null;
@@ -5373,6 +5396,33 @@ export class PitchRenderer {
     if (this.passTemplateMaxRange === range) return;
     this.passTemplateMaxRange = range;
     this.queueProjectionRefresh();
+  }
+  /** Owner 11-26 (warpstone g1967957, "Can't get pass template to display?"): the Range Grid - the passing range bands
+   *  from the passer's square (FFB "Range Grid on/off"). Display only: it marks no click target and changes no click;
+   *  the host turns it on and off and moves it with the passer at every step of his walk. Null = off. */
+  private rangeGridFrom: Square | null = null;
+  setRangeGrid(from: Square | null): void {
+    const next = from && isOnPitch(from) ? [from[0], from[1]] as Square : null;
+    if (this.rangeGridFrom?.[0] === next?.[0] && this.rangeGridFrom?.[1] === next?.[1]) return;
+    this.rangeGridFrom = next;
+    this.redrawOverlays();
+  }
+  /** The throw-square tint that is ON SCREEN now: the node drawPlayerPick last painted and the band it gave each square.
+   *  A record of the paint itself, never a guess from the current selection or throw squares: those can change (a new
+   *  selection, a token-reuse frame that absorbs the refresh) while the old tint is still mounted. */
+  private throwTintPainted: { node: Graphics; bands: Map<string, PassRange> } | null = null;
+  /** Does a mounted throw-square tint already shade this square? The Range Grid leaves such a square to that tint -
+   *  one owner per square, so none is shaded twice and none is left unshaded. Whatever band the tint gave it: the tint
+   *  measures from the SELECTED player, which can be someone other than the passer after an inspection click (its own
+   *  long-standing rule, unchanged here), and two bands blended on one square would read as neither. */
+  private rangeGridSquareTintedByThrowSurface(sx: number, sy: number): boolean {
+    const painted = this.throwTintPainted;
+    if (!painted || painted.node.destroyed || !painted.node.parent) return false;
+    return painted.bands.has(`${sx},${sy}`);
+  }
+  /** @internal test seam: the square the Range Grid is drawn from (null = off). */
+  rangeGridOrigin(): Square | null {
+    return this.rangeGridFrom ? [this.rangeGridFrom[0], this.rangeGridFrom[1]] : null;
   }
   setPassRuler(from: Square | null, to: Square | null): void {
     this.passRulerFrom = from && isOnPitch(from) ? [from[0], from[1]] : null;
@@ -7145,6 +7195,7 @@ export class PitchRenderer {
     this.retireBallOut(); this.ballOutHideWhileOut = false; // owner 10-07: a ball-out stand-in never leaks games
     this.pendingServerKickoffScatter = null;
     this.serverKickoffScatterReveal = null;
+    this.syncKickoffLandingBall(); // owner 11-27: the faded landing ball goes with the held kick-off
     this.suppressGenericBallInThisRefresh = false;
     this.kickoffScatterSeqSeen = -1;
     this.pendingTtmThrow.clear(); // LIVE TTM: a stale throw-flight cue must not leak games
@@ -7217,6 +7268,7 @@ export class PitchRenderer {
     this.pendingScatter.clear();
     this.pendingServerKickoffScatter = null;
     this.serverKickoffScatterReveal = null;
+    this.syncKickoffLandingBall(); // owner 11-27: the faded landing ball goes with the held kick-off
     this.suppressGenericBallInThisRefresh = false;
     this.kickoffScatterSeqSeen = -1;
     this.pendingTtmThrow.clear();
@@ -9479,6 +9531,8 @@ export class PitchRenderer {
     if (isOnPitch(modelCoordinate ?? null)) occupied.delete(squareKey(modelCoordinate![0], modelCoordinate![1]));
     // plotted squares are empties the mover walks THROUGH — never blockers (mirrors o66ExtendPath)
     for (const s of plannedRoute) occupied.delete(squareKey(s[0], s[1]));
+    // Owner 11-28 (g1968308): a plotted route never comes back over the mover's own square (mirrors o66ExtendPath).
+    if (plannedRoute.length) blockMoverOwnSquare(occupied, b.from, modelCoordinate);
     this.blockIllegalO66WindowSquares(occupied);
     const reach = reachableSquares(occupied, from, budget.normal + budget.rushes);
     const routeKeys = new Set(plannedRoute.map((s) => squareKey(s[0], s[1])));
@@ -9548,6 +9602,13 @@ export class PitchRenderer {
     this.blockIllegalO66WindowSquares(occupied);
     // the already-planned squares are empties the player walks THROUGH — never treat them as blockers
     for (const s of priorRoute) occupied.delete(squareKey(s[0], s[1]));
+    // Owner 11-28 (RickWreckless g1968308): a plotted route never comes back over the mover's own square - not as a
+    // waypoint, not as a square a later segment walks through. A misclick plus two clicks on the player plotted a
+    // dodge out and a dodge back onto his own square and confirmed it.
+    if (priorRoute.length) {
+      blockMoverOwnSquare(occupied, b.from, this.game?.fieldModel.playerDataArray.find((d) => d.playerId === playerId)?.playerCoordinate);
+      if (occupied.has(toKey)) return null;
+    }
     const total = Math.max(0, b.normal + b.rushes - (opts?.reserveForBlock ? 1 : 0)); // P0 g1963245: see o66AutoPath
     const seg = planPath(occupied, this.markedSquaresFor(playerId), start, to, priorRoute.length, b.normal, total);
     if (!seg || seg.length === 0) return null;
@@ -10282,6 +10343,7 @@ export class PitchRenderer {
   }
 
   private redrawOverlays(): void {
+    this.syncKickoffLandingBall(); // owner 11-27: the faded landing ball follows the turn mode and the held kick-off
     this.o66TagRects = [];
     this.syncMoveRemainingBadge(); // owner 10-21: a step frame on the token-reuse path paints only here
     // owner 10-12: a token-reuse setGame paints here instead of refresh(). Mid-refresh this runs BEFORE drawDugouts
@@ -10328,6 +10390,11 @@ export class PitchRenderer {
     this.drawJumpCrosshairs();
     this.drawPassDestinationMarker();
     this.drawHmpScatterMarks();
+    // Owner 11-26: the Range Grid (display only); a square a mounted throw tint already shades is left to that tint.
+    if (this.rangeGridFrom) {
+      const gridFrom = this.rangeGridFrom;
+      this.drawPassTemplate(gridFrom, (sx, sy) => this.rangeGridSquareTintedByThrowSurface(sx, sy));
+    }
     this.drawPassRuler();
     // #151: pass rolls-required cues (throw over passer / catch over target) — server-fed, cleared with the layer.
     this.drawPassRollCues();
@@ -10986,7 +11053,7 @@ export class PitchRenderer {
    * square (Quick 0 / Short −1 / Long −2 / Bomb −3); Long+Bomb drop out in a
    * blizzard (C9). Modifier labels run along the thrower's own row.
    */
-  private drawPassTemplate(from: Square): void {
+  private drawPassTemplate(from: Square, skipSquare?: (sx: number, sy: number) => boolean): void {
     const blizzard = String(this.game?.fieldModel.weather ?? '').toLowerCase().includes('blizzard');
     const TIER_MODIFIERS: Record<PassRange, string> = { T: '', Q: '0', S: '−1', L: '−2', B: '−3' };
     const shade = new Graphics();
@@ -10995,6 +11062,7 @@ export class PitchRenderer {
         const range = passRange(sx - from[0], sy - from[1]);
         if (!range || range === 'T') continue;
         if ((blizzard || this.passTemplateMaxRange === 'S') && (range === 'L' || range === 'B')) continue;
+        if (skipSquare?.(sx, sy)) continue;
         const quad = squareQuad(sx, sy);
         shade.poly(quad.points.flat()).fill({ color: PASS_RANGE_COLORS[range], alpha: 0.24 });
       }
@@ -14323,6 +14391,7 @@ export class PitchRenderer {
     if (this.tilePickExtra) {
       const from = this.selectionInfo()?.data.playerCoordinate;
       const rangeTints = new Graphics();
+      const paintedBands = new Map<string, PassRange>(); // owner 11-26: what this tint shades (the Range Grid reads it)
       for (const key of this.tilePickExtra) {
         const [sx, sy] = key.split(',').map(Number) as [number, number];
         const a = this.tokenPos(sx, sy);
@@ -14331,6 +14400,7 @@ export class PitchRenderer {
           const range = passRange(sx - from[0], sy - from[1]);
           if (range && range !== 'T') {
             rangeTints.poly(squareQuad(sx, sy).points.flat()).fill({ color: PASS_RANGE_COLORS[range], alpha: 0.24 });
+            paintedBands.set(key, range);
           }
         }
         // Owner o66 #14 (canonical parity): stamp the PASS minimum roll on each range tile (host-computed from the
@@ -14358,6 +14428,7 @@ export class PitchRenderer {
       }
       rangeTints.zIndex = 0.5;
       this.tokenLayer.addChildAt(rangeTints, 0);
+      this.throwTintPainted = { node: rangeTints, bands: paintedBands };
     }
     // The roll-chip sink also accepts display-only maps outside the clickable range surface.
     for (const [key, pr] of this.tilePickPassRolls ?? []) {
@@ -15444,7 +15515,7 @@ export class PitchRenderer {
   private pendingKickAim: [number, number] | null = null;
   /** Reveal the server's kickoffScatter result without arming motion. The matching setGame consumes it once. */
   setServerKickoffScatter(snap: { commandNr: number; endpoint: [number, number]; seq: number; marker?: [number, number] | null } | null): void {
-    if (!snap) { this.pendingServerKickoffScatter = null; this.serverKickoffScatterReveal = null; this.serverKickoffScatterMarker = null; return; }
+    if (!snap) { this.pendingServerKickoffScatter = null; this.serverKickoffScatterReveal = null; this.serverKickoffScatterMarker = null; this.syncKickoffLandingBall(); return; }
     if (snap.seq === this.kickoffScatterSeqSeen) return;
     this.kickoffScatterSeqSeen = snap.seq;
     // S45: `marker` (the in-bounds landing) is drawn instead of the end; the end still keys the model-ball transition and the mask.
@@ -15456,12 +15527,73 @@ export class PitchRenderer {
     };
     this.serverKickoffScatterReveal = [snap.endpoint[0], snap.endpoint[1]];
     this.showKickTargetPersistent(this.serverKickoffScatterMarker ?? snap.endpoint, false);
+    this.syncKickoffLandingBall();
   }
   /** S47: the public landing marker moved (Kick skill accept, pre-flight gust) while the occurrence is still masked: redraw the reticle there. Marker only. */
   setServerKickoffScatterMarker(square: [number, number] | null): void {
     if (!square || !this.serverKickoffScatterReveal) return;
     this.serverKickoffScatterMarker = [square[0], square[1]];
     this.showKickTargetPersistent(this.serverKickoffScatterMarker, false);
+    this.syncKickoffLandingBall();
+  }
+  /** Owner 11-27 (breakmonker g1968235; owner: "we should be matching upstream here"): during a kick-off mini-turn
+   *  played before the ball comes down (Charge, Quick Snap, High Kick, ...) the ball is drawn FADED on its landing
+   *  square, as FFB draws it (FieldLayerPlayers.drawBall: the ball at its coordinate while it is moving, faded while it
+   *  is not in play). The landing reticle alone was missed there.
+   *
+   *  A stand-in on the effects layer, display only. It is NOT the model ball: that stays masked until the flight
+   *  (serverKickoffScatterReveal), so no ball-in branch, latch, tween or kick timer sees it and the fly-in starts
+   *  exactly as before. It exists only while the masked occurrence is held AND the server's turn mode is one of those
+   *  mini-turns; the flight arming, a clear, or the turn mode leaving retires it. */
+  private kickoffLandingBall: { node: Container; square: [number, number] } | null = null;
+  /** True from the first frame of such a mini-turn until the server's turn mode is back to `kickoff` (or the turn is
+   *  over): the mini-turn passes through other modes on the way (a Charge blitzer's `selectBlitzTarget`, cmd 3624 of
+   *  that game) and the ball must not blink off for them. */
+  private kickoffLandingBallTurn = false;
+  private kickoffLandingBallSquare(): [number, number] | null {
+    if (!this.serverKickoffScatterReveal || !this.game) { this.kickoffLandingBallTurn = false; return null; }
+    const turnMode = String((this.game as { turnMode?: unknown }).turnMode ?? '');
+    if (KICKOFF_PRE_FLIGHT_TURN_MODES.has(turnMode)) this.kickoffLandingBallTurn = true;
+    else if (turnMode === 'kickoff' || turnMode === 'regular' || turnMode === 'setup' || turnMode === '') this.kickoffLandingBallTurn = false;
+    // A renderer mounted in the middle of such a turn (a view remount during the Charge blitzer's target pick) never
+    // saw the turn start: the server's lastTurnMode names the mini-turn the current sub-mode belongs to.
+    else if (KICKOFF_PRE_FLIGHT_TURN_MODES.has(String((this.game as { lastTurnMode?: unknown }).lastTurnMode ?? ''))) this.kickoffLandingBallTurn = true;
+    if (!this.kickoffLandingBallTurn) return null;
+    const square = this.serverKickoffScatterMarker ?? this.serverKickoffScatterReveal;
+    return isOnPitch(square) ? [square[0], square[1]] : null;
+  }
+  private placeKickoffLandingBall(node: Container, square: [number, number]): void {
+    const anchor = squareAnchor(square[0], square[1]);
+    node.position.set(anchor.x, anchor.y - 3); // a loose ball's own resting spot in its square
+    node.scale.set(depthScale(square[0], square[1]));
+  }
+  private syncKickoffLandingBall(): void {
+    const square = this.kickoffLandingBallSquare();
+    const current = this.kickoffLandingBall;
+    if (current && (current.node.destroyed || !current.node.parent || !square
+        || current.square[0] !== square[0] || current.square[1] !== square[1])) {
+      if (!current.node.destroyed) { current.node.parent?.removeChild(current.node); current.node.destroy({ children: true }); }
+      this.kickoffLandingBall = null;
+    }
+    if (!square || this.kickoffLandingBall || !this.app || this.destroyed) return;
+    const node = new Container();
+    const radius = BALL_SPRITE_SIZE * 0.5;
+    node.addChild(this.ballTexture
+      ? this.sizedBallSprite(BALL_SPRITE_SIZE)
+      : new Graphics().ellipse(0, 0, radius, radius * 0.78).fill(COLORS.ball).stroke({ color: 0x5a3a1a, width: 1 }));
+    node.alpha = 0.7; // FFB fades the icon of a ball that is not in play (PlayerIconFactory.fadeIcon: 0.7)
+    // Just over the landing reticle (0.55) on the effects layer, which is drawn above the tokens: a player standing on
+    // the landing square (a High Kick receiver, a Charge mover) has the faded ball drawn over him, as FFB's own redraw
+    // paints the ball after the player (FieldLayerPlayers.updateBallAndPlayers).
+    node.zIndex = 0.56;
+    this.placeKickoffLandingBall(node, square);
+    this.effectsLayer.addChild(node);
+    this.kickoffLandingBall = { node, square };
+  }
+  /** @internal test seam: the square the faded landing ball is drawn on (null = not drawn). */
+  kickoffLandingBallProbe(): [number, number] | null {
+    const ball = this.kickoffLandingBall;
+    return ball && !ball.node.destroyed && ball.node.parent ? [ball.square[0], ball.square[1]] : null;
   }
   /** @internal Behavioral probe for the server kickoff occurrence; presentation-only state, never model state. */
   kickoffPresentationProbe(): { modelBallMasked: boolean; ballTweenActive: boolean; authoritativeFlightArmed: boolean } {
@@ -15561,6 +15693,7 @@ export class PitchRenderer {
     const exact = authoritativeKickPath(snap.origin, snap.landing);
     this.kickDescendSnapshot = { ...exact, seq: snap.seq };
     this.serverKickoffScatterReveal = null;
+    this.syncKickoffLandingBall(); // owner 11-27: the faded landing ball goes with the held kick-off
     this.pendingKickDescendClear = false; // a fresh arm supersedes any pending deferred clear
     // Arm the kick-in state from the snapshot: aim = the scatter landing, and force the off-pitch condition
     // false→ so the refresh() kick-in block runs even though immediate-apply may have already put the ball
@@ -15585,6 +15718,7 @@ export class PitchRenderer {
   clearKickAnimation(): void {
     this.pendingServerKickoffScatter = null;
     this.serverKickoffScatterReveal = null;
+    this.syncKickoffLandingBall(); // owner 11-27: the faded landing ball goes with the held kick-off
     this.suppressGenericBallInThisRefresh = false;
     this.kickDescendSnapshot = null;
     this.pendingKickDescendClear = false;
@@ -16072,6 +16206,8 @@ export class PitchRenderer {
    *  flip) calls this after its redraw: the reticle moves to the anchor of the SAME server square and the trail is
    *  redrawn from the SAME squares. Position only: no timer, TTL, pulse or kick pacing state is touched. */
   private reprojectKickCues(): void {
+    const landingBall = this.kickoffLandingBall;
+    if (landingBall && !landingBall.node.destroyed) this.placeKickoffLandingBall(landingBall.node, landingBall.square);
     const target = this.kickTarget;
     if (target && !target.g.destroyed) {
       const anchor = squareAnchor(target.square[0], target.square[1]);
