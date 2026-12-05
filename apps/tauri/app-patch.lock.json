@@ -1099,6 +1099,11 @@
     "size": 5512189,
     "sha256": "0ea670bcf80f323890c114d0520c853544810b7543a85cd4c86de147917e3fc6"
   },
+  "app@b5b212790454055f": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-b5b21279.zip",
+    "size": 15273749,
+    "sha256": "4a246c21e44ae3a5e65943a2793709be20a056c9137b0a816d56d3c7ab34d979"
+  },
   "app@b72cb725a1d02b2b": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-b72cb725.zip",
     "size": 4868400,
@@ -1183,6 +1188,11 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-c0f72308.zip",
     "size": 14145995,
     "sha256": "e5a6efa2f74b7a5531f1acc6170edb28bc6fc56b1a41f63e55327621c9e6f774"
+  },
+  "app@c14409a3caa0dd3f": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-c14409a3.zip",
+    "size": 15273215,
+    "sha256": "888a0cae768b2796cc842151b2d07c684b4a6e786672ac6b3591d5bb2592dc41"
   },
   "app@c30f36532d9a59ae": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-c30f3653.zip",
@@ -1664,6 +1674,11 @@
     "size": 16792278,
     "sha256": "cb974496e4ef51cef9ef4102638ba1204004af026dd4ae26e5d58e8887372747"
   },
+  "decorations@49a7cf2801500b62": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/decorations-49a7cf28.zip",
+    "size": 16999951,
+    "sha256": "58e5adb9f1bbdbfe9ecf8b78131af40d200295d16058c1666e810699495c5027"
+  },
   "decorations@5b47f68fcec26dc5": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/decorations-5b47f68f.zip",
     "size": 17000032,
@@ -1868,6 +1883,11 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/signfans-cac7550a.zip",
     "size": 296259,
     "sha256": "5851bda958d1bf57a54a986da076ca530c188e0e2a0a6103cd16fce660b24669"
+  },
+  "skill-badges-illustrated@abbee51e700a3e54": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/skill-badges-illustrated-abbee51e.zip",
+    "size": 6925228,
+    "sha256": "be104cf4b46501f3de0c4b4e826d41389b8933a77b6b4f9dfff57a9a8411a037"
   },
   "skill-badges-illustrated@c2f166eae25c8f32": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/skill-badges-illustrated-c2f166ea.zip",
